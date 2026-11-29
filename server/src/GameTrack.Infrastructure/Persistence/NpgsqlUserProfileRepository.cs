@@ -140,32 +140,42 @@ public sealed class NpgsqlUserProfileRepository : IUserProfileRepository
         await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
 
-        // Профиль и email — одна операция: либо меняется всё, либо ничего.
-        var updated = await ExecuteAsync(
-            connection,
-            transaction,
-            UpdateProfileSql,
-            cancellationToken,
-            ("login", login),
-            ("display_name", profile.Name),
-            ("avatar_url", Denormalize(profile.AvatarUrl)),
-            ("updated_at", Normalize(DateTimeOffset.UtcNow)));
-
-        var emailUpdated = await ExecuteAsync(
-            connection,
-            transaction,
-            UpdateEmailSql,
-            cancellationToken,
-            ("login", login),
-            ("email", email));
-
-        if (updated == 0 || emailUpdated == 0)
+        try
         {
-            await transaction.RollbackAsync(cancellationToken);
-            throw new NotFoundException("Профиль пользователя не найден.");
-        }
+            // Профиль и email — одна операция: либо меняется всё, либо ничего.
+            var updated = await ExecuteAsync(
+                connection,
+                transaction,
+                UpdateProfileSql,
+                cancellationToken,
+                ("login", login),
+                ("display_name", profile.Name),
+                ("avatar_url", Denormalize(profile.AvatarUrl)),
+                ("updated_at", Normalize(DateTimeOffset.UtcNow)));
 
-        await transaction.CommitAsync(cancellationToken);
+            var emailUpdated = await ExecuteAsync(
+                connection,
+                transaction,
+                UpdateEmailSql,
+                cancellationToken,
+                ("login", login),
+                ("email", email));
+
+            if (updated == 0 || emailUpdated == 0)
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                throw new NotFoundException("Профиль пользователя не найден.");
+            }
+
+            await transaction.CommitAsync(cancellationToken);
+        }
+        catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.UniqueViolation)
+        {
+            // Email занят другим аккаунтом (уникальность accounts_email_key):
+            // наружу отдаётся доменный ConflictException (409), а не сырой
+            // PostgresException — так же, как в NpgsqlAccountRepository.
+            throw new ConflictException(AuthTexts.DuplicateEmail);
+        }
 
         // Возвращаем то, что действительно записано, а не то, что прислали.
         return await GetAsync(user, cancellationToken)
