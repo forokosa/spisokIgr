@@ -2,26 +2,25 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { environment } from '../../../environments/environment';
-import { AuthSession } from '../../shared/models';
-import { clearSession } from '../auth/session-store';
+import { MeDto } from '../../shared/models';
+import { SessionLifecycle } from '../auth/session-lifecycle';
 import { AuthService } from './auth.service';
 
 const API = `${environment.apiUrl}/auth`;
 
-const SESSION: AuthSession = {
-  userId: '11111111-1111-4111-8111-111111111111',
+const ME: MeDto = {
+  id: '11111111-1111-4111-8111-111111111111',
+  login: 'player',
+  fullName: 'Новый Игрок',
   email: 'player@gametrack.app',
-  name: 'Новый Игрок',
-  issuedAt: '2026-10-21T12:00:00.000Z',
-  remember: true,
+  role: 'user',
 };
 
-describe('AuthService (REST API)', () => {
+describe('AuthService (cookie API)', () => {
   let service: AuthService;
   let httpMock: HttpTestingController;
 
   beforeEach(() => {
-    clearSession();
     TestBed.configureTestingModule({
       providers: [provideHttpClient(), provideHttpClientTesting()],
     });
@@ -31,75 +30,133 @@ describe('AuthService (REST API)', () => {
 
   afterEach(() => {
     httpMock.verify();
-    clearSession();
   });
 
-  it('регистрирует аккаунт через POST и сохраняет сессию', async () => {
+  it('регистрирует аккаунт через POST и держит пользователя только в памяти', async () => {
     const loading = service.register({
-      name: '  Новый Игрок  ',
-      email: '  player@gametrack.app ',
+      fullName: 'Новый Игрок',
+      login: 'player',
+      email: 'player@gametrack.app',
       password: 'password123',
-      remember: true,
+      repeatPassword: 'password123',
     });
 
     const request = httpMock.expectOne(`${API}/register`);
     expect(request.request.method).toBe('POST');
-    expect(request.request.body.name).toBe('Новый Игрок');
-    expect(request.request.body.email).toBe('player@gametrack.app');
-    request.flush(SESSION);
+    expect(request.request.body.login).toBe('player');
+    expect(request.request.body.repeatPassword).toBe('password123');
+    expect(request.request.body.role).toBeUndefined();
+    request.flush(ME, { status: 201, statusText: 'Created' });
 
-    const session = await loading;
+    const me = await loading;
 
-    expect(session.email).toBe('player@gametrack.app');
+    expect(me.login).toBe('player');
     expect(service.isAuthenticated()).toBeTrue();
-    expect(service.session()?.name).toBe('Новый Игрок');
+    expect(service.isAdmin()).toBeFalse();
+    expect(localStorage.getItem('gametrack.session')).toBeNull();
   });
 
-  it('преобразует конфликт email в ApiError со статусом 409', async () => {
+  it('преобразует 400 с ошибками полей в ApiError', async () => {
     const loading = service.register({
-      name: 'Новый Игрок',
-      email: 'demo@gametrack.app',
-      password: 'password123',
-      remember: false,
+      fullName: 'A',
+      login: 'p',
+      email: 'bad',
+      password: 'short',
+      repeatPassword: 'short',
     });
 
-    const request = httpMock.expectOne(`${API}/register`);
-    request.flush(
-      { message: 'Аккаунт с таким email уже существует.' },
-      { status: 409, statusText: 'Conflict' },
+    httpMock.expectOne(`${API}/register`).flush(
+      { message: 'Данные заполнены неверно', errors: { login: ['Логин должен содержать от 3 до 50 символов'] } },
+      { status: 400, statusText: 'Bad Request' },
     );
 
-    await expectAsync(loading).toBeRejectedWithError('Аккаунт с таким email уже существует.');
+    await expectAsync(loading).toBeRejectedWith(
+      jasmine.objectContaining({
+        status: 400,
+        errors: { login: ['Логин должен содержать от 3 до 50 символов'] },
+      }),
+    );
     expect(service.isAuthenticated()).toBeFalse();
   });
 
-  it('валидирует данные регистрации до запроса', async () => {
-    await expectAsync(
-      service.register({
-        name: 'A',
-        email: 'bad-email',
-        password: 'short',
-        remember: false,
-      }),
-    ).toBeRejected();
+  it('преобразует конфликт логина в ApiError со статусом 409', async () => {
+    const loading = service.register({
+      fullName: 'Новый Игрок',
+      login: 'demo',
+      email: 'new@gametrack.app',
+      password: 'password123',
+      repeatPassword: 'password123',
+    });
 
-    httpMock.expectNone(`${API}/register`);
+    httpMock
+      .expectOne(`${API}/register`)
+      .flush(
+        { message: 'Пользователь с таким логином уже существует' },
+        { status: 409, statusText: 'Conflict' },
+      );
+
+    await expectAsync(loading).toBeRejectedWithError('Пользователь с таким логином уже существует');
+    expect(service.isAuthenticated()).toBeFalse();
   });
 
-  it('выполняет вход через POST и сохраняет сессию', async () => {
-    const loading = service.login({
-      email: 'demo@gametrack.app',
-      password: 'demo1234',
-      remember: true,
-    });
+  it('выполняет вход по логину и паролю', async () => {
+    const loading = service.login({ login: 'admin', password: 'admin1234' });
 
     const request = httpMock.expectOne(`${API}/login`);
     expect(request.request.method).toBe('POST');
-    request.flush({ ...SESSION, email: 'demo@gametrack.app', name: 'Алексей Игрок' });
+    expect(request.request.body).toEqual({ login: 'admin', password: 'admin1234' });
+    request.flush({ ...ME, login: 'admin', role: 'admin' });
 
-    const session = await loading;
+    await loading;
 
-    expect(session.name).toBe('Алексей Игрок');
-    expect(service.isAuthenticated()).toBeTrue();
+    expect(service.isAdmin()).toBeTrue();
+  });
+
+  it('восстанавливает сессию через GET /me при старте', async () => {
+    const lifecycle = TestBed.inject(SessionLifecycle);
+    const loading = service.initSession();
+
+    const request = httpMock.expectOne(`${API}/me`);
+    expect(request.request.method).toBe('GET');
+    request.flush(ME);
+
+    await loading;
+    expect(service.currentUser()?.fullName).toBe('Новый Игрок');
+    expect(lifecycle.initializing).toBeFalse();
+  });
+
+  it('стартует гостем, если GET /me вернул 401', async () => {
+    const loading = service.initSession();
+
+    httpMock
+      .expectOne(`${API}/me`)
+      .flush({ message: 'Не авторизован' }, { status: 401, statusText: 'Unauthorized' });
+
+    await loading;
+    expect(service.isAuthenticated()).toBeFalse();
+  });
+
+  it('сбрасывает пользователя, когда сессия истекла', async () => {
+    const login = service.login({ login: 'player', password: 'password123' });
+    httpMock.expectOne(`${API}/login`).flush(ME);
+    await login;
+
+    TestBed.inject(SessionLifecycle).notifySessionExpired();
+
+    expect(service.isAuthenticated()).toBeFalse();
+  });
+
+  it('вызывает logout и очищает сессию', async () => {
+    const login = service.login({ login: 'player', password: 'password123' });
+    httpMock.expectOne(`${API}/login`).flush(ME);
+    await login;
+
+    const logout = service.logout();
+    const request = httpMock.expectOne(`${API}/logout`);
+    expect(request.request.method).toBe('POST');
+    request.flush(null, { status: 204, statusText: 'No Content' });
+
+    await logout;
+    expect(service.isAuthenticated()).toBeFalse();
   });
 });

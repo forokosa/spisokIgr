@@ -1,128 +1,96 @@
 import { HttpClient } from '@angular/common/http';
 import { computed, inject, Injectable, signal } from '@angular/core';
-import { catchError, firstValueFrom, tap, throwError } from 'rxjs';
+import { catchError, firstValueFrom, throwError } from 'rxjs';
 import { environment } from '../../../environments/environment';
-import { ApiError, toApiError } from '../http/api-error';
-import { clearSession, readSession, writeSession } from '../auth/session-store';
-import { AuthSession, LoginCredentials, RegisterCredentials } from '../../shared/models';
+import { SessionLifecycle } from '../auth/session-lifecycle';
+import { toApiError } from '../http/api-error';
+import { LoginParams, MeDto, RegisterParams } from '../../shared/models';
 
-export interface RecoveryResult {
-  email: string;
-  delivered: boolean;
-  code: string;
-}
-
-/** Управляет сессией пользователя через REST API. */
+/**
+ * Сессия на клиенте (по эталону PR #6).
+ *
+ * Пользователь хранится ТОЛЬКО в памяти (signal) — никакого localStorage:
+ * роль и логин нельзя подменить на клиенте, а источник истины — сервер.
+ * При старте приложения initSession() запрашивает GET /auth/me: браузер сам
+ * прикладывает HttpOnly-cookie; при истёкшем access интерсептор выполнит
+ * refresh и повторит запрос. Логин и пароль отправляются один раз
+ * (POST /auth/login или /auth/register), дальше каждый запрос несёт токен в cookie.
+ */
 @Injectable({ providedIn: 'root' })
 export class AuthService {
   private readonly http = inject(HttpClient);
+  private readonly lifecycle = inject(SessionLifecycle);
   private readonly baseUrl = `${environment.apiUrl}/auth`;
-  private readonly sessionSignal = signal<AuthSession | null>(readSession());
 
-  readonly session = this.sessionSignal.asReadonly();
-  readonly isAuthenticated = computed(() => this.sessionSignal() !== null);
+  private readonly currentUserState = signal<MeDto | null>(null);
 
-  async login(credentials: LoginCredentials): Promise<AuthSession> {
-    this.assertCredentials(credentials);
+  readonly currentUser = this.currentUserState.asReadonly();
+  readonly isAuthenticated = computed(() => this.currentUserState() !== null);
+  readonly isAdmin = computed(() => this.currentUserState()?.role === 'admin');
 
-    const session = await firstValueFrom(
-      this.http.post<AuthSession>(`${this.baseUrl}/login`, credentials).pipe(
-        tap((response) => {
-          if (!response || typeof response.userId !== 'string') {
-            throw new ApiError(500, 'Сервер вернул некорректную сессию.');
-          }
-          writeSession(response);
-          this.sessionSignal.set(response);
-        }),
-        catchError((error: unknown) => throwError(() => toApiError(error))),
-      ),
+  constructor() {
+    this.lifecycle.sessionExpired$.subscribe(() => this.resetSession());
+  }
+
+  /** Холодный старт: восстанавливает сессию по cookie. Ошибки не пробрасывает. */
+  async initSession(): Promise<void> {
+    try {
+      await this.loadMe();
+    } catch {
+      // Сервер недоступен — стартуем как гость, guards отправят на /login.
+      this.resetSession();
+    } finally {
+      this.lifecycle.markInitDone();
+    }
+  }
+
+  async login(params: LoginParams): Promise<MeDto> {
+    return this.establishSession(`${this.baseUrl}/login`, params);
+  }
+
+  async register(params: RegisterParams): Promise<MeDto> {
+    return this.establishSession(`${this.baseUrl}/register`, params);
+  }
+
+  /** Выход: сервер отзывает refresh и чистит cookie; локальная сессия сбрасывается в любом случае. */
+  async logout(): Promise<void> {
+    try {
+      await firstValueFrom(this.http.post<void>(`${this.baseUrl}/logout`, null));
+    } catch {
+      // Выход идемпотентен — ошибка сети не должна оставлять пользователя «внутри».
+    } finally {
+      this.resetSession();
+    }
+  }
+
+  /** GET /auth/me. 401 (после неудачного refresh) — гость, null. */
+  async loadMe(): Promise<MeDto | null> {
+    try {
+      const me = await firstValueFrom(this.http.get<MeDto>(`${this.baseUrl}/me`));
+      this.currentUserState.set(me);
+      return me;
+    } catch (error: unknown) {
+      const apiError = toApiError(error);
+      if (apiError.status === 401) {
+        this.resetSession();
+        return null;
+      }
+      throw apiError;
+    }
+  }
+
+  private async establishSession(url: string, body: unknown): Promise<MeDto> {
+    const me = await firstValueFrom(
+      this.http
+        .post<MeDto>(url, body)
+        .pipe(catchError((error: unknown) => throwError(() => toApiError(error)))),
     );
-
-    return session;
+    this.currentUserState.set(me);
+    this.lifecycle.markSessionRestored();
+    return me;
   }
 
-  /** Регистрирует аккаунт и сразу сохраняет полученную сессию. */
-  async register(credentials: RegisterCredentials): Promise<AuthSession> {
-    this.assertRegistration(credentials);
-
-    const payload: RegisterCredentials = {
-      name: credentials.name.trim(),
-      email: credentials.email.trim(),
-      password: credentials.password,
-      remember: credentials.remember,
-    };
-
-    const session = await firstValueFrom(
-      this.http.post<AuthSession>(`${this.baseUrl}/register`, payload).pipe(
-        tap((response) => {
-          if (!response || typeof response.userId !== 'string') {
-            throw new ApiError(500, 'Сервер вернул некорректную сессию.');
-          }
-          writeSession(response);
-          this.sessionSignal.set(response);
-        }),
-        catchError((error: unknown) => throwError(() => toApiError(error))),
-      ),
-    );
-
-    return session;
-  }
-
-  logout(): void {
-    clearSession();
-    this.sessionSignal.set(null);
-  }
-
-  async requestRecovery(email: string): Promise<RecoveryResult> {
-    const normalized = email?.trim() ?? '';
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized)) {
-      throw new ApiError(400, 'Введите корректный email.');
-    }
-
-    return firstValueFrom(
-      this.http.post<RecoveryResult>(`${this.baseUrl}/recovery`, { email: normalized }).pipe(
-        tap((response) => {
-          if (!response || typeof response.email !== 'string') {
-            throw new ApiError(500, 'Сервер вернул некорректный ответ.');
-          }
-        }),
-        catchError((error: unknown) => throwError(() => toApiError(error))),
-      ),
-    );
-  }
-
-  private assertCredentials(credentials: LoginCredentials): void {
-    if (!credentials) {
-      throw new ApiError(400, 'Учётные данные обязательны.');
-    }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(credentials.email?.trim() ?? '')) {
-      throw new ApiError(400, 'Введите корректный email.');
-    }
-    if (!credentials.password || credentials.password.length < 4) {
-      throw new ApiError(400, 'Пароль должен содержать минимум 4 символа.');
-    }
-  }
-
-  private assertRegistration(credentials: RegisterCredentials): void {
-    if (!credentials) {
-      throw new ApiError(400, 'Данные регистрации обязательны.');
-    }
-
-    const name = credentials.name?.trim() ?? '';
-    if (name.length < 2 || name.length > 100) {
-      throw new ApiError(400, 'Имя должно содержать от 2 до 100 символов.');
-    }
-
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(credentials.email?.trim() ?? '')) {
-      throw new ApiError(400, 'Введите корректный email.');
-    }
-
-    const password = credentials.password ?? '';
-    if (password.length < 8 || password.length > 128) {
-      throw new ApiError(400, 'Пароль должен содержать от 8 до 128 символов.');
-    }
-    if (!/\p{L}/u.test(password) || !/\d/.test(password)) {
-      throw new ApiError(400, 'Пароль должен содержать минимум одну букву и одну цифру.');
-    }
+  private resetSession(): void {
+    this.currentUserState.set(null);
   }
 }

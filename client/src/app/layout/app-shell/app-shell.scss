@@ -228,7 +228,16 @@
 }
 
 .avatar-btn__name {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: 1.2;
   font-size: 13.5px;
+}
+
+.avatar-btn__role {
+  font-size: 11px;
+  color: var(--gt-text-muted);
 }
 
 .menu-backdrop {

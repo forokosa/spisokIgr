@@ -1,0 +1,90 @@
+<section class="page">
+  <header class="page__head">
+    <div>
+      <h1 class="page__title">Администрирование</h1>
+      <p class="page__subtitle">
+        Управление ролями аккаунтов. Всего пользователей: {{ totalCount() }}.
+      </p>
+    </div>
+  </header>
+
+  <section class="panel gt-card">
+    @if (loading()) {
+      <p class="panel__empty"><i class="pi pi-spin pi-spinner" aria-hidden="true"></i> Загрузка…</p>
+    } @else if (accounts().length === 0) {
+      <p class="panel__empty">Аккаунтов пока нет.</p>
+    } @else {
+      <div class="table-wrap">
+        <table class="accounts">
+          <thead>
+            <tr>
+              <th scope="col">Пользователь</th>
+              <th scope="col">Email</th>
+              <th scope="col">Роль</th>
+              <th scope="col">Создан</th>
+              <th scope="col">Действие</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (account of accounts(); track account.id) {
+              <tr>
+                <td>
+                  <span class="accounts__name">{{ account.name }}</span>
+                  <span class="accounts__login">{{ account.login }}</span>
+                  @if (isSelf(account)) {
+                    <span class="badge badge--self">вы</span>
+                  }
+                </td>
+                <td>{{ account.email }}</td>
+                <td>
+                  <span class="badge" [class.badge--admin]="account.role === 'admin'">
+                    {{ roleLabel(account.role) }}
+                  </span>
+                </td>
+                <td>{{ createdOn(account) }}</td>
+                <td>
+                  @if (isSelf(account)) {
+                    <span class="accounts__hint">Свою роль изменить нельзя</span>
+                  } @else if (account.role === 'admin') {
+                    <button
+                      type="button"
+                      class="gt-btn gt-btn--ghost"
+                      [disabled]="busyId() === account.id"
+                      (click)="setRole(account, 'user')"
+                    >
+                      Снять администратора
+                    </button>
+                  } @else {
+                    <button
+                      type="button"
+                      class="gt-btn gt-btn--primary"
+                      [disabled]="busyId() === account.id"
+                      (click)="setRole(account, 'admin')"
+                    >
+                      Назначить администратором
+                    </button>
+                  }
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+
+      <footer class="pager">
+        <button type="button" class="gt-btn gt-btn--ghost" [disabled]="page() <= 1" (click)="previous()">
+          Назад
+        </button>
+        <span>Страница {{ page() }} из {{ totalPages() }}</span>
+        <button
+          type="button"
+          class="gt-btn gt-btn--ghost"
+          [disabled]="page() >= totalPages()"
+          (click)="next()"
+        >
+          Вперёд
+        </button>
+      </footer>
+    }
+  </section>
+</section>

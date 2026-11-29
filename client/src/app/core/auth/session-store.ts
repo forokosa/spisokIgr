@@ -1,7 +1,7 @@
-import { AuthSession } from '../../shared/models';
+import { AuthSession, UserRole } from '../../shared/models';
 
-/** Ключ хранения сессии пользователя. */
-export const SESSION_KEY = 'gametrack.session.v3';
+/** Ключ хранения несекретных данных пользователя. */
+export const SESSION_KEY = 'gametrack.session.v4';
 
 function storageAvailable(): boolean {
   try {
@@ -11,7 +11,11 @@ function storageAvailable(): boolean {
   }
 }
 
-/** Читает сохранённую сессию, если она корректна. */
+function isRole(value: unknown): value is UserRole {
+  return value === 'user' || value === 'admin';
+}
+
+/** Читает сохранённые данные пользователя, если они корректны. */
 export function readSession(): AuthSession | null {
   if (!storageAvailable()) {
     return null;
@@ -26,7 +30,9 @@ export function readSession(): AuthSession | null {
       typeof parsed === 'object' &&
       parsed !== null &&
       typeof (parsed as AuthSession).userId === 'string' &&
-      typeof (parsed as AuthSession).email === 'string'
+      typeof (parsed as AuthSession).email === 'string' &&
+      typeof (parsed as AuthSession).name === 'string' &&
+      isRole((parsed as AuthSession).role)
     ) {
       return parsed as AuthSession;
     }
@@ -37,7 +43,7 @@ export function readSession(): AuthSession | null {
   }
 }
 
-/** Сохраняет сессию в браузере. */
+/** Сохраняет несекретные данные пользователя. */
 export function writeSession(session: AuthSession): void {
   if (!storageAvailable()) {
     return;
@@ -49,7 +55,7 @@ export function writeSession(session: AuthSession): void {
   }
 }
 
-/** Удаляет сессию. */
+/** Удаляет данные пользователя. */
 export function clearSession(): void {
   if (!storageAvailable()) {
     return;

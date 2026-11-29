@@ -41,6 +41,16 @@ public sealed class ExceptionHandlingMiddleware
     {
         var traceId = Activity.Current?.Id ?? context.TraceIdentifier;
 
+        if (exception is ValidationException validation && !context.Response.HasStarted)
+        {
+            _logger.LogWarning("Ошибка валидации полей. TraceId: {TraceId}", traceId);
+            context.Response.Clear();
+            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            await context.Response.WriteAsJsonAsync(
+                new ApiErrorResponse(validation.Message, validation.Errors, traceId));
+            return;
+        }
+
         var (statusCode, message) = exception switch
         {
             ArgumentNullException argumentNull => (StatusCodes.Status400BadRequest, argumentNull.Message),
@@ -49,6 +59,7 @@ public sealed class ExceptionHandlingMiddleware
             NotFoundException notFound => (StatusCodes.Status404NotFound, notFound.Message),
             ConflictException conflict => (StatusCodes.Status409Conflict, conflict.Message),
             UnauthorizedException unauthorized => (StatusCodes.Status401Unauthorized, unauthorized.Message),
+            ForbiddenException forbidden => (StatusCodes.Status403Forbidden, forbidden.Message),
             OperationCanceledException => (StatusCodesExtra.ClientClosedRequest, "Запрос отменён."),
             _ => (StatusCodes.Status500InternalServerError, "Внутренняя ошибка сервера.")
         };

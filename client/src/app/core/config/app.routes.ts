@@ -1,16 +1,25 @@
 import { Routes } from '@angular/router';
+import { AUTH_ROUTES } from '../../features/auth/auth.routes';
 import { AppShellComponent } from '../../layout/app-shell/app-shell';
+import { ForbiddenPageComponent } from '../../layout/forbidden/forbidden-page';
 import { GuestShellComponent } from '../../layout/guest-shell/guest-shell';
 import { NotFoundPageComponent } from '../../layout/not-found/not-found-page';
-import { authGuard, guestGuard } from '../navigation/guards';
+import { authGuard, guestGuard, homeGuard, roleGuard } from '../navigation/guards';
 
+/**
+ * Маршруты (по эталону PR #6):
+ *  - «/» — homeGuard: вошедшего домой по роли, гостя на /login;
+ *  - /login, /register — гостевая оболочка, только для гостей (guestGuard);
+ *  - остальное — оболочка приложения, только для вошедших (authGuard);
+ *    /admin — только роль admin (roleGuard), чужая роль получает /403.
+ */
 export const routes: Routes = [
-  { path: '', pathMatch: 'full', redirectTo: 'dashboard' },
+  { path: '', pathMatch: 'full', canActivate: [homeGuard], children: [] },
   {
-    path: 'auth',
+    path: '',
     component: GuestShellComponent,
     canActivate: [guestGuard],
-    loadChildren: () => import('../../features/auth/auth.routes').then((m) => m.AUTH_ROUTES),
+    children: AUTH_ROUTES,
   },
   {
     path: '',
@@ -41,8 +50,13 @@ export const routes: Routes = [
         loadChildren: () =>
           import('../../features/profile/profile.routes').then((m) => m.PROFILE_ROUTES),
       },
+      {
+        path: 'admin',
+        canActivate: [roleGuard('admin')],
+        loadChildren: () => import('../../features/admin/admin.routes').then((m) => m.ADMIN_ROUTES),
+      },
+      { path: '403', title: 'Доступ запрещён — GameTrack', component: ForbiddenPageComponent },
       { path: '**', component: NotFoundPageComponent },
     ],
   },
-  { path: '**', component: NotFoundPageComponent },
 ];

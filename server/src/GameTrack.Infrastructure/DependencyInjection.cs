@@ -1,4 +1,5 @@
 using GameTrack.Domain.Repositories;
+using GameTrack.Domain.Services;
 using GameTrack.Infrastructure.Persistence;
 using GameTrack.Infrastructure.Security;
 using Microsoft.EntityFrameworkCore;
@@ -62,12 +63,13 @@ public static class DependencyInjection
         // IGameRepository -> EF Core, остальные -> чистый SQL (Npgsql).
         services.AddScoped<IGameRepository, EfGameRepository>();
         services.AddScoped<IAccountRepository, NpgsqlAccountRepository>();
+        services.AddScoped<IRefreshTokenRepository, NpgsqlRefreshTokenRepository>();
         services.AddScoped<IUserProfileRepository, NpgsqlUserProfileRepository>();
 
-        // Конкретная реализация нужна middleware, который определяет
-        // пользователя запроса (поиск логина по публичному Guid).
-        services.AddScoped<NpgsqlAccountRepository>(serviceProvider =>
-            (NpgsqlAccountRepository)serviceProvider.GetRequiredService<IAccountRepository>());
+        // Аутентификация: хеширование паролей и выпуск/проверка токенов.
+        services.AddSingleton(TimeProvider.System);
+        services.AddSingleton<IPasswordHasher, Pbkdf2PasswordHasher>();
+        services.AddSingleton<IAuthTokenService, JwtAuthTokenService>();
 
         return services;
     }

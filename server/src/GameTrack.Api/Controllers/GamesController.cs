@@ -3,12 +3,14 @@ using GameTrack.Domain.Common;
 using GameTrack.Domain.Enums;
 using GameTrack.Domain.Models;
 using GameTrack.Domain.Services;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace GameTrack.Api.Controllers;
 
 /// <summary>CRUD-операции над библиотекой игр.</summary>
 [ApiController]
+[Authorize]
 [Route("api/games")]
 [Produces("application/json")]
 public sealed class GamesController : ControllerBase

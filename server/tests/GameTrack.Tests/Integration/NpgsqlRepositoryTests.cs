@@ -21,6 +21,9 @@ public sealed class NpgsqlAccountRepositoryTests
         _fixture = fixture;
     }
 
+    /// <summary>Тот же формат, что и в сиде; итерации читаются из хеша.</summary>
+    internal static readonly Pbkdf2PasswordHasher Hasher = new(1_000);
+
     private NpgsqlAccountRepository CreateRepository()
         => new(_fixture.DataSource);
 
@@ -37,9 +40,27 @@ public sealed class NpgsqlAccountRepositoryTests
         Assert.Equal("demo@gametrack.app", account!.Email);
         Assert.Equal("Алексей Игрок", account.Name);
         Assert.Equal(AccountIdMap.DemoUserId, account.Id);
+        Assert.Equal(GameTrack.Domain.Enums.UserRole.User, account.Role);
+        Assert.True(account.StorageId > 0);
 
-        Assert.True(await repository.ValidateAsync("demo@gametrack.app", "demo1234"));
-        Assert.False(await repository.ValidateAsync("demo@gametrack.app", "wrong-password"));
+        var credentials = await repository.FindCredentialsByLoginAsync("Demo");
+        Assert.NotNull(credentials);
+        Assert.Equal(account.Id, credentials!.Account.Id);
+        Assert.True(Hasher.Verify("demo1234", credentials.PasswordHash));
+        Assert.False(Hasher.Verify("wrong-password", credentials.PasswordHash));
+    }
+
+    [Fact]
+    public async Task AdminAccount_IsSeededWithAdminRole()
+    {
+        PostgresSkip.Require();
+        var repository = CreateRepository();
+
+        var credentials = await repository.FindCredentialsByLoginAsync("admin");
+
+        Assert.NotNull(credentials);
+        Assert.Equal(GameTrack.Domain.Enums.UserRole.Admin, credentials!.Account.Role);
+        Assert.True(Hasher.Verify("admin1234", credentials.PasswordHash));
     }
 
     [Fact]
@@ -48,16 +69,27 @@ public sealed class NpgsqlAccountRepositoryTests
         PostgresSkip.Require();
         var repository = CreateRepository();
         var email = $"player-{Guid.NewGuid():N}@gametrack.app";
+        var hash = Hasher.Hash("secret123");
+        var login = $"player{Guid.NewGuid():N}"[..20];
 
-        var account = await repository.RegisterAsync("Новый Игрок", email, "secret123");
+        var account = await repository.RegisterAsync(
+            login,
+            "Новый Игрок",
+            email,
+            hash,
+            GameTrack.Domain.Enums.UserRole.User);
 
         Assert.NotEqual(Guid.Empty, account.Id);
         Assert.Equal(email, account.Email);
         Assert.Equal("Новый Игрок", account.Name);
+        Assert.Equal(GameTrack.Domain.Enums.UserRole.User, account.Role);
 
         Assert.True(await repository.ExistsAsync(email));
-        Assert.True(await repository.ValidateAsync(email, "secret123"));
-        Assert.False(await repository.ValidateAsync(email, "secret124"));
+        Assert.True(await repository.ExistsByLoginAsync(login.ToUpperInvariant()));
+        var credentials = await repository.FindCredentialsByLoginAsync(login);
+        Assert.NotNull(credentials);
+        Assert.True(Hasher.Verify("secret123", credentials!.PasswordHash));
+        Assert.False(Hasher.Verify("secret124", credentials.PasswordHash));
 
         // Пароль в БД хранится только в виде PBKDF2-хеша.
         await using var connection = await _fixture.DataSource.OpenConnectionAsync();
@@ -78,43 +110,108 @@ public sealed class NpgsqlAccountRepositoryTests
         var repository = CreateRepository();
 
         await Assert.ThrowsAsync<ConflictException>(
-            () => repository.RegisterAsync("Второй", "demo@gametrack.app", "password456"));
+            () => repository.RegisterAsync(
+                $"second{Guid.NewGuid():N}"[..20],
+                "Второй",
+                "demo@gametrack.app",
+                Hasher.Hash("password456"),
+                GameTrack.Domain.Enums.UserRole.User));
     }
 
     [Theory]
-    [InlineData("A", "valid@gametrack.app", "password123")]
-    [InlineData("Новый Игрок", "bad", "password123")]
-    [InlineData("Новый Игрок", "valid@gametrack.app", "short")]
+    [InlineData("A", "valid@gametrack.app")]
+    [InlineData("Новый Игрок", "bad")]
     public async Task RegisterAsync_WithInvalidData_ThrowsArgumentException(
         string name,
-        string email,
-        string password)
+        string email)
     {
         PostgresSkip.Require();
 
         await Assert.ThrowsAnyAsync<ArgumentException>(
-            () => CreateRepository().RegisterAsync(name, email, password));
+            () => CreateRepository().RegisterAsync(
+                "validlogin",
+                name,
+                email,
+                Hasher.Hash("password123"),
+                GameTrack.Domain.Enums.UserRole.User));
     }
 
     [Fact]
-    public async Task FindLoginByPublicIdAsync_ResolvesLogin()
+    public async Task FindByIdAsync_ResolvesSeededAccount()
     {
         PostgresSkip.Require();
         var repository = CreateRepository();
 
-        var login = await repository.FindLoginByPublicIdAsync(
+        var account = await repository.FindByIdAsync(
             AccountIdMap.ToPublicId(AccountIdMap.DemoLogin));
 
-        Assert.Equal(AccountIdMap.DemoLogin, login);
-        Assert.Null(await repository.FindLoginByPublicIdAsync(Guid.NewGuid()));
+        Assert.NotNull(account);
+        Assert.Equal(AccountIdMap.DemoUserId, account!.Id);
+        Assert.Equal(AccountIdMap.DemoLogin, account.Login);
+        Assert.Null(await repository.FindByIdAsync(Guid.NewGuid()));
     }
 
     [Fact]
-    public async Task ValidateAsync_WithUnknownEmail_ReturnsFalse()
+    public async Task FindByLoginAsync_ResolvesSeededAccount()
+    {
+        PostgresSkip.Require();
+        var repository = CreateRepository();
+
+        var account = await repository.FindByLoginAsync("DEMO");
+
+        Assert.NotNull(account);
+        Assert.Equal("demo@gametrack.app", account!.Email);
+    }
+
+    [Fact]
+    public async Task ListAndChangeRole_WorkWithRoles()
+    {
+        PostgresSkip.Require();
+        var repository = CreateRepository();
+        var email = $"role-{Guid.NewGuid():N}@gametrack.app";
+        var created = await repository.RegisterAsync(
+            $"role{Guid.NewGuid():N}"[..20],
+            "Роль Тест",
+            email,
+            Hasher.Hash("password123"),
+            GameTrack.Domain.Enums.UserRole.User);
+
+        var page = await repository.ListAsync(1, 100);
+        Assert.Contains(page.Items, item => item.Id == created.Id);
+
+        var adminsBefore = await repository.CountByRoleAsync(GameTrack.Domain.Enums.UserRole.Admin);
+        var promoted = await repository.ChangeRoleAsync(
+            created.Id,
+            GameTrack.Domain.Enums.UserRole.Admin);
+
+        Assert.Equal(GameTrack.Domain.Enums.UserRole.Admin, promoted.Role);
+        Assert.Equal(
+            adminsBefore + 1,
+            await repository.CountByRoleAsync(GameTrack.Domain.Enums.UserRole.Admin));
+    }
+
+    [Fact]
+    public async Task FindCredentialsByLoginAsync_WithUnknownLogin_ReturnsNull()
     {
         PostgresSkip.Require();
 
-        Assert.False(await CreateRepository().ValidateAsync("unknown@gametrack.app", "password123"));
+        Assert.Null(await CreateRepository().FindCredentialsByLoginAsync("unknown-login"));
+    }
+
+    [Fact]
+    public async Task RegisterAsync_WithDuplicateLogin_ThrowsConflict()
+    {
+        PostgresSkip.Require();
+
+        var exception = await Assert.ThrowsAsync<ConflictException>(
+            () => CreateRepository().RegisterAsync(
+                "demo",
+                "Дубль",
+                $"dup-{Guid.NewGuid():N}@gametrack.app",
+                Hasher.Hash("password123"),
+                GameTrack.Domain.Enums.UserRole.User));
+
+        Assert.Equal(AuthTexts.DuplicateLogin, exception.Message);
     }
 
     [Fact]
@@ -219,10 +316,14 @@ public sealed class NpgsqlUserProfileRepositoryTests
         PostgresSkip.Require();
         var accounts = new NpgsqlAccountRepository(_fixture.DataSource);
         var email = $"created-{Guid.NewGuid():N}@gametrack.app";
-        var account = await accounts.RegisterAsync("Свежий Профиль", email, "password123");
+        var account = await accounts.RegisterAsync(
+            $"fresh{Guid.NewGuid():N}"[..20],
+            "Свежий Профиль",
+            email,
+            NpgsqlAccountRepositoryTests.Hasher.Hash("password123"),
+            GameTrack.Domain.Enums.UserRole.User);
 
         var repository = new NpgsqlUserProfileRepository(_fixture.DataSource);
-        var login = await accounts.FindLoginByPublicIdAsync(account.Id);
 
         await repository.CreateAsync(
             GameTrack.Domain.Entities.UserProfile.Restore(
@@ -233,8 +334,7 @@ public sealed class NpgsqlUserProfileRepositoryTests
                 DateTimeOffset.UtcNow,
                 DateTimeOffset.UtcNow));
 
-        var profile = await repository.GetAsync(new UserContext(account.Id, login!));
-        Assert.NotNull(profile);
+        var profile = await repository.GetAsync(new UserContext(account.Id, account.Login));        Assert.NotNull(profile);
         Assert.Equal("Свежий Профиль", profile!.Name);
         Assert.Equal(email, profile.Email);
     }

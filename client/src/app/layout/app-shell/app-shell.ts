@@ -28,18 +28,26 @@ export class AppShellComponent implements OnInit {
   private readonly router = inject(Router);
 
   readonly profile = this.profileService.profile;
+  /** Текущий пользователь из сессии (логин и роль — с сервера, GET /auth/me). */
+  readonly currentUser = this.auth.currentUser;
+  readonly roleLabel = computed(() =>
+    this.auth.currentUser()?.role === 'admin' ? 'Администратор' : 'Пользователь',
+  );
   readonly searchTerm = computed(() => this.gamesService.query().search ?? '');
 
   readonly navOpen = signal(false);
   readonly userMenuOpen = signal(false);
 
-  readonly navItems: readonly NavItem[] = [
+  readonly navItems = computed<readonly NavItem[]>(() => [
     { label: 'Главная', path: '/dashboard', icon: 'pi pi-home' },
     { label: 'Мои игры', path: '/games', icon: 'pi pi-th-large' },
     { label: 'Список желаемого', path: '/wishlist', icon: 'pi pi-star' },
     { label: 'Статистика', path: '/statistics', icon: 'pi pi-chart-bar' },
     { label: 'Профиль', path: '/profile', icon: 'pi pi-user' },
-  ];
+    ...(this.auth.isAdmin()
+      ? [{ label: 'Администрирование', path: '/admin', icon: 'pi pi-shield' }]
+      : []),
+  ]);
 
   ngOnInit(): void {
     void this.profileService.load().catch(() => undefined);
@@ -72,12 +80,12 @@ export class AppShellComponent implements OnInit {
     this.userMenuOpen.set(false);
   }
 
-  protected logout(): void {
+  protected async logout(): Promise<void> {
     this.userMenuOpen.set(false);
     this.gamesService.reset();
     this.statisticsService.reset();
     this.profileService.reset();
-    this.auth.logout();
-    void this.router.navigate(['/auth/login']);
+    await this.auth.logout();
+    await this.router.navigate(['/login']);
   }
 }

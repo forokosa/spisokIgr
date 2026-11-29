@@ -1,15 +1,20 @@
 import { Component, inject, signal } from '@angular/core';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { ROLE_HOME } from '../../../../core/navigation/guards';
 import { AuthService } from '../../../../core/services/auth.service';
 import { GamesService } from '../../../../core/services/games.service';
 import { ProfileService } from '../../../../core/services/profile.service';
 import { StatisticsService } from '../../../../core/services/statistics.service';
 import { NotificationService } from '../../../../shared/notifications/notification.service';
 import { errorTextFor } from '../../../../shared/validators/error-texts';
+import { requiredTrimValidator } from '../../../../shared/validators/validators';
 import { isApiError } from '../../../../core/http/api-error';
 
-/** Экран входа в приложение. */
+/**
+ * Экран входа по логину и паролю. Пароль уходит на сервер один раз в теле
+ * POST /api/auth/login; дальше запросы авторизуются токеном в HttpOnly-cookie.
+ */
 @Component({
   selector: 'app-login-page',
   standalone: true,
@@ -31,27 +36,23 @@ export class LoginPageComponent {
   protected readonly submitting = signal(false);
 
   protected readonly form = this.fb.nonNullable.group({
-    email: this.fb.nonNullable.control('demo@gametrack.app', [
-      Validators.required,
-      Validators.email,
-    ]),
+    login: this.fb.nonNullable.control('demo', [requiredTrimValidator(), Validators.maxLength(50)]),
     password: this.fb.nonNullable.control('demo1234', [
       Validators.required,
-      Validators.minLength(4),
+      Validators.maxLength(128),
     ]),
-    remember: this.fb.nonNullable.control(true),
   });
 
-  protected get emailControl() {
-    return this.form.controls.email;
+  protected get loginControl() {
+    return this.form.controls.login;
   }
 
   protected get passwordControl() {
     return this.form.controls.password;
   }
 
-  protected emailError(): string | null {
-    return this.emailControl.touched ? errorTextFor(this.emailControl.errors) : null;
+  protected loginError(): string | null {
+    return this.loginControl.touched ? errorTextFor(this.loginControl.errors) : null;
   }
 
   protected passwordError(): string | null {
@@ -63,18 +64,24 @@ export class LoginPageComponent {
   }
 
   protected async submit(): Promise<void> {
+    if (this.submitting()) {
+      return;
+    }
     if (this.form.invalid) {
       this.form.markAllAsTouched();
       return;
     }
+
     this.submitting.set(true);
     try {
-      const { email, password, remember } = this.form.getRawValue();
-      const session = await this.auth.login({ email, password, remember });
+      const { login, password } = this.form.getRawValue();
+      const me = await this.auth.login({ login: login.trim(), password });
       this.resetUserData();
-      this.notifications.success(`Добро пожаловать, ${session.name}!`);
+      this.notifications.success(`Добро пожаловать, ${me.fullName}!`);
       const redirect = this.route.snapshot.queryParamMap.get('redirect');
-      const target = redirect && redirect.startsWith('/') ? redirect : '/dashboard';
+      const target = redirect && redirect.startsWith('/') && !redirect.startsWith('//')
+        ? redirect
+        : ROLE_HOME[me.role];
       await this.router.navigateByUrl(target);
     } catch (error) {
       const message = isApiError(error) ? error.message : 'Не удалось выполнить вход';

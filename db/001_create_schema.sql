@@ -62,11 +62,38 @@ CREATE TABLE IF NOT EXISTS accounts (
     login         varchar(50)  NOT NULL,
     email         varchar(255) NOT NULL,
     password_hash varchar(255) NOT NULL,
+    role          varchar(20)  NOT NULL DEFAULT 'user',
     created_at    timestamptz  NOT NULL DEFAULT now(),
     CONSTRAINT accounts_pkey      PRIMARY KEY (id),
     CONSTRAINT accounts_login_key UNIQUE (login),
-    CONSTRAINT accounts_email_key UNIQUE (email)
+    CONSTRAINT accounts_email_key UNIQUE (email),
+    CONSTRAINT accounts_role_check CHECK (role IN ('user', 'admin'))
 );
+
+-- -----------------------------------------------------------------------------
+-- Refresh-токены. В БД хранится только SHA-256-хеш непрозрачного токена:
+-- сам токен живёт в HttpOnly-cookie и в базе не сохраняется.
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS refresh_tokens (
+    id               bigint       NOT NULL GENERATED ALWAYS AS IDENTITY,
+    account_id       bigint       NOT NULL,
+    token_hash       char(64)     NOT NULL,
+    created_at       timestamptz  NOT NULL DEFAULT now(),
+    expires_at       timestamptz  NOT NULL,
+    revoked_at       timestamptz,
+    replaced_by_hash char(64),
+    CONSTRAINT refresh_tokens_pkey        PRIMARY KEY (id),
+    CONSTRAINT refresh_tokens_hash_key    UNIQUE (token_hash),
+    CONSTRAINT refresh_tokens_account_fkey
+        FOREIGN KEY (account_id) REFERENCES accounts (id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS ix_refresh_tokens_account_active
+    ON refresh_tokens (account_id)
+    WHERE revoked_at IS NULL;
+
+CREATE INDEX IF NOT EXISTS ix_refresh_tokens_expires_at
+    ON refresh_tokens (expires_at);
 
 -- -----------------------------------------------------------------------------
 -- Профили пользователей. Один аккаунт — один профиль.

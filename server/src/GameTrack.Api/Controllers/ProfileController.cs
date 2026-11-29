@@ -2,12 +2,14 @@ using GameTrack.Api.Contracts;
 using GameTrack.Domain.Common;
 using GameTrack.Domain.Models;
 using GameTrack.Domain.Services;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace GameTrack.Api.Controllers;
 
 /// <summary>Профиль пользователя.</summary>
 [ApiController]
+[Authorize]
 [Route("api/profile")]
 [Produces("application/json")]
 public sealed class ProfileController : ControllerBase

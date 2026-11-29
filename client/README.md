@@ -12,16 +12,20 @@ backend-ом `GameTrack.Api` (ASP.NET Core Web API) по REST — моки уд�
 
 ### Аутентификация
 - Вход (`/auth/login`) через `POST /api/auth/login` с демо-данными
-  `demo@gametrack.app` / `demo1234`.
+  `demo@gametrack.app` / `demo1234`; администратор — `admin@gametrack.app` / `admin1234`.
 - Регистрация (`/auth/register`) через `POST /api/auth/register`: имя, email, пароль
-  и подтверждение пароля. После успешной регистрации сессия создаётся сразу.
+  и подтверждение пароля. После успешной регистрации сессия создаётся сразу,
+  роль всегда `user`.
 - Восстановление пароля (`/auth/recovery`) через `POST /api/auth/recovery`.
-- Сессия сохраняется в `localStorage` (`gametrack.session.v3`) и восстанавливается после
-  перезагрузки. Выход — из меню профиля в шапке.
-- У каждого аккаунта отдельная библиотека игр. Идентификатор аккаунта передаётся в API
-  заголовком `X-User-Id` через HTTP-интерцептор.
+- Access-JWT и refresh-токен хранятся только в HttpOnly-cookie, JavaScript их не видит.
+  В `localStorage` (`gametrack.session.v4`) лежат лишь имя, email и роль для отображения UI.
+  Сессия восстанавливается через `GET /api/auth/me`; при 401 интерцептор один раз
+  вызывает `POST /api/auth/refresh` и повторяет запрос.
+- Выход — `POST /api/auth/logout`, затем очистка локальных данных.
+- Роль `admin` открывает раздел `/admin` со списком аккаунтов и сменой ролей.
 - Маршрутизация защищена: `authGuard` не пускает гостя в приложение (редирект на вход с
-  `redirect`), `guestGuard` не пускает вошедшего пользователя на страницы входа и регистрации.
+  `redirect`), `guestGuard` не пускает вошедшего пользователя на страницы входа и регистрации,
+  `adminGuard` закрывает административные маршруты.
 
 ### Дашборд (`/dashboard`)
 - Приветствие по имени, краткая сводка (всего игр, в процессе, пройдено, хочу пройти),
@@ -68,9 +72,9 @@ backend-ом `GameTrack.Api` (ASP.NET Core Web API) по REST — моки уд�
 ```
 src/app
 ├── core/
-│   ├── auth/           хранение сессии (localStorage)
+│   ├── auth/           хранение несекретных данных сессии (localStorage)
 │   ├── config/         конфигурация приложения и маршрутов (lazy-loading)
-│   ├── http/           ApiError, преобразование ошибок и X-User-Id интерцептор
+│   ├── http/           ApiError, преобразование ошибок и auth-интерцептор
 │   ├── navigation/     guards: authGuard / guestGuard
 │   └── services/       GamesService, StatisticsService, AuthService,
 │                       ProfileService, ImageStoreService (IndexedDB)

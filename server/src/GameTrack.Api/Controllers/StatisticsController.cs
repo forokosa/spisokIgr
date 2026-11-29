@@ -1,11 +1,13 @@
 using GameTrack.Api.Contracts;
 using GameTrack.Domain.Services;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace GameTrack.Api.Controllers;
 
 /// <summary>Статистика библиотеки.</summary>
 [ApiController]
+[Authorize]
 [Route("api/statistics")]
 [Produces("application/json")]
 public sealed class StatisticsController : ControllerBase
