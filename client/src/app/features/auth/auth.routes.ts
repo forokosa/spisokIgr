@@ -1,7 +1,7 @@
 import { Routes } from '@angular/router';
 
+/** Гостевые экраны: вход и регистрация (восстановление пароля в лабе не требуется). */
 export const AUTH_ROUTES: Routes = [
-  { path: '', pathMatch: 'full', redirectTo: 'login' },
   {
     path: 'login',
     title: 'Вход — GameTrack',
@@ -12,11 +12,5 @@ export const AUTH_ROUTES: Routes = [
     title: 'Регистрация — GameTrack',
     loadComponent: () =>
       import('./pages/register-page/register-page').then((m) => m.RegisterPageComponent),
-  },
-  {
-    path: 'recovery',
-    title: 'Восстановление пароля — GameTrack',
-    loadComponent: () =>
-      import('./pages/recovery-page/recovery-page').then((m) => m.RecoveryPageComponent),
   },
 ];

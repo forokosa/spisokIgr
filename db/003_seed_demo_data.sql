@@ -20,11 +20,24 @@ BEGIN;
 -- -----------------------------------------------------------------------------
 -- 1. Демо-аккаунт и профиль.
 -- -----------------------------------------------------------------------------
-INSERT INTO accounts (login, email, password_hash)
+INSERT INTO accounts (login, email, password_hash, role)
 VALUES (
     'demo',
     'demo@gametrack.app',
-    'pbkdf2-sha256$100000$AQIDBAUGBwgJCgsMDQ4PEA==$e/NCueltBBSvHBHLWewhYQcCd8+17U6p9jiqFYYFrJg='
+    'pbkdf2-sha256$100000$AQIDBAUGBwgJCgsMDQ4PEA==$e/NCueltBBSvHBHLWewhYQcCd8+17U6p9jiqFYYFrJg=',
+    'user'
+)
+ON CONFLICT (email) DO NOTHING;
+
+-- Администратор для демонстрации второй роли.
+-- Пароль: admin1234. Хеш PBKDF2-HMAC-SHA256, 210 000 итераций.
+-- В реальном проекте пароль администратора задаётся отдельно и меняется после входа.
+INSERT INTO accounts (login, email, password_hash, role)
+VALUES (
+    'admin',
+    'admin@gametrack.app',
+    'pbkdf2-sha256$210000$AQIDBAUGBwgJCgsMDQ4PEA==$CWOzj2KSJlYVSe4WsfTicYqJoYtDM1Vcrbgj+S6QJ00=',
+    'admin'
 )
 ON CONFLICT (email) DO NOTHING;
 
@@ -32,6 +45,12 @@ INSERT INTO user_profiles (account_id, display_name, avatar_url)
 SELECT id, 'Алексей Игрок', 'images/avatar.svg'
 FROM accounts
 WHERE email = 'demo@gametrack.app'
+ON CONFLICT (account_id) DO NOTHING;
+
+INSERT INTO user_profiles (account_id, display_name, avatar_url)
+SELECT id, 'Администратор', 'images/avatar.svg'
+FROM accounts
+WHERE email = 'admin@gametrack.app'
 ON CONFLICT (account_id) DO NOTHING;
 
 -- -----------------------------------------------------------------------------

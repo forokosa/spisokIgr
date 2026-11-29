@@ -1,181 +1,340 @@
+using GameTrack.Api.Auth;
 using GameTrack.Api.Contracts;
 using GameTrack.Api.Controllers;
+using GameTrack.Domain.Common;
 using GameTrack.Domain.Services;
+using GameTrack.Infrastructure.Persistence;
+using GameTrack.Infrastructure.Security;
 using GameTrack.Tests.Fakes;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
 
 namespace GameTrack.Tests.Presentation;
 
 public sealed class AuthControllerTests
 {
-    private static AuthController CreateController()
+    private sealed record Harness(
+        AuthController Controller,
+        FakeAccountRepository Accounts,
+        FakeRefreshTokenRepository RefreshTokens,
+        DefaultHttpContext Http);
+
+    private static Harness CreateHarness(string environment = "Development")
     {
+        var profiles = new FakeUserProfileRepository();
+        var accounts = new FakeAccountRepository("demo", "demo@gametrack.app", "demo1234");
+        var refreshTokens = new FakeRefreshTokenRepository(accounts.FindByStorageId);
+
         var service = new AuthService(
-            new FakeUserProfileRepository(),
-            new FakeAccountRepository("demo@gametrack.app", "demo1234"));
+            profiles,
+            accounts,
+            refreshTokens,
+            FakeAccountRepository.Hasher,
+            new FakeAuthTokenService());
 
-        return new AuthController(service);
+        var http = new DefaultHttpContext();
+        http.Response.Body = new MemoryStream();
+        http.Connection.RemoteIpAddress = System.Net.IPAddress.Loopback;
+
+        var controller = new AuthController(
+            service,
+            CreateCookies(environment),
+            new FakeUserContextProvider(AccountIdMap.DemoUserId, AccountIdMap.DemoLogin),
+            new RegisterLimiter(TimeProvider.System),
+            new LoginFailureLimiter(TimeProvider.System))
+        {
+            ControllerContext = new ControllerContext { HttpContext = http }
+        };
+
+        return new Harness(controller, accounts, refreshTokens, http);
     }
 
-    private static LoginRequest ValidLoginRequest(string email = "demo@gametrack.app", string password = "demo1234")
-        => new() { Email = email, Password = password, Remember = true };
+    private static AuthCookieService CreateCookies(string environment = "Development") =>
+        new(
+            Options.Create(new AuthOptions { AccessTtlMinutes = 15, RefreshTtlDays = 7 }),
+            new TestHostEnvironment(environment));
 
-    private static RegisterRequest ValidRegisterRequest(
-        string name = "Новый Игрок",
-        string email = "new@gametrack.app",
-        string password = "password123")
-        => new() { Name = name, Email = email, Password = password, Remember = true };
+    private static LoginRequest LoginBody(string? login = "demo", string? password = "demo1234")
+        => new() { Login = login, Password = password };
+
+    private static RegisterRequest RegisterBody(
+        string? fullName = "Новый Игрок",
+        string? login = "newplayer",
+        string? email = "new@gametrack.app",
+        string? password = "password123",
+        string? repeatPassword = "password123")
+        => new()
+        {
+            FullName = fullName,
+            Login = login,
+            Email = email,
+            Password = password,
+            RepeatPassword = repeatPassword
+        };
+
+    private static string SetCookieHeader(DefaultHttpContext http) =>
+        string.Join('\n', http.Response.Headers.SetCookie.ToArray());
+
+    // ------------------------------------------------------------------
+    // Вход
+    // ------------------------------------------------------------------
 
     [Fact]
-    public async Task Login_WithValidCredentials_ReturnsOk()
+    public async Task Login_WithValidCredentials_ReturnsMeAndSetsHttpOnlyCookies()
     {
-        var controller = CreateController();
+        var harness = CreateHarness();
 
-        var result = await controller.Login(ValidLoginRequest());
+        var result = await harness.Controller.Login(LoginBody());
 
-        var ok = Assert.IsType<OkObjectResult>(result.Result);
-        var session = Assert.IsType<AuthSessionResponse>(ok.Value);
-        Assert.Equal("demo@gametrack.app", session.Email);
-        Assert.True(session.Remember);
+        var ok = Assert.IsType<OkObjectResult>(result);
+        var me = Assert.IsType<MeResponse>(ok.Value);
+        Assert.Equal("demo", me.Login);
+        Assert.Equal("demo@gametrack.app", me.Email);
+        Assert.Equal("user", me.Role);
+
+        var setCookie = SetCookieHeader(harness.Http);
+        Assert.Contains("access_token=", setCookie, StringComparison.Ordinal);
+        Assert.Contains("refresh_token=", setCookie, StringComparison.Ordinal);
+        Assert.Contains("httponly", setCookie, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("samesite=strict", setCookie, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("path=/", setCookie, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("secure", setCookie, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
-    public async Task Login_WithWrongPassword_ReturnsUnauthorized()
+    public async Task Login_OutsideDevelopment_SetsSecureCookies()
     {
-        var controller = CreateController();
+        var harness = CreateHarness("Production");
 
-        var result = await controller.Login(ValidLoginRequest(password: "wrong-password"));
+        await harness.Controller.Login(LoginBody());
 
-        var unauthorized = Assert.IsType<UnauthorizedObjectResult>(result.Result);
-        Assert.Equal(StatusCodes.Status401Unauthorized, unauthorized.StatusCode);
+        Assert.Contains("secure", SetCookieHeader(harness.Http), StringComparison.OrdinalIgnoreCase);
     }
 
     [Theory]
-    [InlineData("not-an-email", "demo1234")]
-    [InlineData("demo@gametrack.app", "123")]
-    public async Task Login_WithInvalidData_ReturnsBadRequest(string email, string password)
+    [InlineData("demo", "wrong-password1")]
+    [InlineData("unknown", "demo1234")]
+    [InlineData(null, null)]
+    public async Task Login_WithBadCredentials_ReturnsUnauthorizedWithCommonText(string? login, string? password)
     {
-        var controller = CreateController();
+        var harness = CreateHarness();
 
-        var result = await controller.Login(ValidLoginRequest(email, password));
+        var result = await harness.Controller.Login(LoginBody(login, password));
 
-        Assert.IsType<BadRequestObjectResult>(result.Result);
+        var unauthorized = Assert.IsType<UnauthorizedObjectResult>(result);
+        var body = Assert.IsType<ApiErrorResponse>(unauthorized.Value);
+        Assert.Equal(AuthTexts.InvalidCredentials, body.Message);
+        Assert.Equal(0, harness.Http.Response.Headers.SetCookie.Count);
     }
 
     [Fact]
-    public async Task Login_WithInvalidModelState_ReturnsBadRequest()
+    public async Task Login_WithNullBody_ReturnsUnauthorized()
     {
-        var controller = CreateController();
-        controller.ModelState.AddModelError(nameof(LoginRequest.Email), "Ошибка");
+        var harness = CreateHarness();
 
-        var result = await controller.Login(ValidLoginRequest());
+        var result = await harness.Controller.Login(null);
 
-        Assert.IsType<BadRequestObjectResult>(result.Result);
+        Assert.IsType<UnauthorizedObjectResult>(result);
     }
 
     [Fact]
-    public async Task Register_WithValidData_ReturnsCreatedSession()
+    public async Task Login_AfterFiveFailures_ReturnsTooManyRequests()
     {
-        var controller = CreateController();
+        var harness = CreateHarness();
 
-        var result = await controller.Register(ValidRegisterRequest());
+        for (var attempt = 0; attempt < LoginFailureLimiter.Limit; attempt++)
+        {
+            Assert.IsType<UnauthorizedObjectResult>(
+                await harness.Controller.Login(LoginBody(password: "wrong-password1")));
+        }
 
-        var created = Assert.IsType<ObjectResult>(result.Result);
+        var blocked = Assert.IsType<ObjectResult>(
+            await harness.Controller.Login(LoginBody(password: "wrong-password1")));
+        Assert.Equal(StatusCodes.Status429TooManyRequests, blocked.StatusCode);
+
+        // Верный пароль лимитер не блокирует.
+        Assert.IsType<OkObjectResult>(await harness.Controller.Login(LoginBody()));
+    }
+
+    // ------------------------------------------------------------------
+    // Регистрация
+    // ------------------------------------------------------------------
+
+    [Fact]
+    public async Task Register_WithValidData_ReturnsCreatedUserAndSetsCookies()
+    {
+        var harness = CreateHarness();
+
+        var result = await harness.Controller.Register(RegisterBody());
+
+        var created = Assert.IsType<ObjectResult>(result);
         Assert.Equal(StatusCodes.Status201Created, created.StatusCode);
-        var session = Assert.IsType<AuthSessionResponse>(created.Value);
-        Assert.Equal("new@gametrack.app", session.Email);
-        Assert.Equal("Новый Игрок", session.Name);
-        Assert.True(session.Remember);
+        var me = Assert.IsType<MeResponse>(created.Value);
+        Assert.Equal("newplayer", me.Login);
+        Assert.Equal("Новый Игрок", me.FullName);
+        Assert.Equal("new@gametrack.app", me.Email);
+        Assert.Equal("user", me.Role);
+        Assert.Contains("access_token=", SetCookieHeader(harness.Http), StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task Register_WithExistingEmail_ReturnsConflict()
+    public async Task Register_WithInvalidFields_ReturnsAllErrors()
     {
-        var controller = CreateController();
+        var harness = CreateHarness();
 
-        var result = await controller.Register(
-            ValidRegisterRequest(email: "demo@gametrack.app", password: "password123"));
+        var result = await harness.Controller.Register(RegisterBody(
+            fullName: "",
+            login: "a b",
+            email: "not-an-email",
+            password: "short",
+            repeatPassword: "other"));
 
-        var conflict = Assert.IsType<ConflictObjectResult>(result.Result);
-        Assert.Equal(StatusCodes.Status409Conflict, conflict.StatusCode);
-    }
-
-    [Theory]
-    [InlineData("A", "new@gametrack.app", "password123")]
-    [InlineData("Новый Игрок", "not-an-email", "password123")]
-    [InlineData("Новый Игрок", "new@gametrack.app", "short")]
-    [InlineData("Новый Игрок", "new@gametrack.app", "onlyletters")]
-    public async Task Register_WithInvalidData_ReturnsBadRequest(
-        string name,
-        string email,
-        string password)
-    {
-        var controller = CreateController();
-
-        var result = await controller.Register(ValidRegisterRequest(name, email, password));
-
-        Assert.IsType<BadRequestObjectResult>(result.Result);
-    }
-
-    [Fact]
-    public async Task Register_WithInvalidModelState_ReturnsBadRequest()
-    {
-        var controller = CreateController();
-        controller.ModelState.AddModelError(nameof(RegisterRequest.Email), "Ошибка");
-
-        var result = await controller.Register(ValidRegisterRequest());
-
-        Assert.IsType<BadRequestObjectResult>(result.Result);
+        var bad = Assert.IsType<BadRequestObjectResult>(result);
+        var body = Assert.IsType<ApiErrorResponse>(bad.Value);
+        Assert.Equal(AuthTexts.InvalidData, body.Message);
+        Assert.NotNull(body.Errors);
+        Assert.Equal(5, body.Errors!.Count);
     }
 
     [Fact]
     public async Task Register_WithNullBody_ReturnsBadRequest()
     {
-        var controller = CreateController();
+        var harness = CreateHarness();
 
-        var result = await controller.Register(null!);
+        var result = await harness.Controller.Register(null);
 
-        Assert.IsType<BadRequestObjectResult>(result.Result);
+        Assert.IsType<BadRequestObjectResult>(result);
     }
 
     [Fact]
-    public async Task RequestRecovery_WithValidEmail_ReturnsOk()
+    public async Task Register_WithTakenLogin_ReturnsConflict()
     {
-        var controller = CreateController();
+        var harness = CreateHarness();
 
-        var result = await controller.RequestRecovery(new RecoveryRequest { Email = "demo@gametrack.app" });
+        var result = await harness.Controller.Register(RegisterBody(login: "demo", email: "x@gametrack.app"));
 
-        var ok = Assert.IsType<OkObjectResult>(result.Result);
-        var recovery = Assert.IsType<RecoveryResponse>(ok.Value);
-        Assert.True(recovery.Delivered);
-        Assert.Equal(6, recovery.Code.Length);
+        var conflict = Assert.IsType<ConflictObjectResult>(result);
+        Assert.Equal(AuthTexts.DuplicateLogin, Assert.IsType<ApiErrorResponse>(conflict.Value).Message);
     }
 
     [Fact]
-    public async Task RequestRecovery_WithUnknownEmail_ReturnsNotFound()
+    public async Task Register_WithTakenEmail_ReturnsConflict()
     {
-        var controller = CreateController();
+        var harness = CreateHarness();
 
-        var result = await controller.RequestRecovery(new RecoveryRequest { Email = "unknown@gametrack.app" });
+        var result = await harness.Controller.Register(RegisterBody(email: "demo@gametrack.app"));
 
-        Assert.IsType<NotFoundObjectResult>(result.Result);
+        var conflict = Assert.IsType<ConflictObjectResult>(result);
+        Assert.Equal(AuthTexts.DuplicateEmail, Assert.IsType<ApiErrorResponse>(conflict.Value).Message);
     }
 
     [Fact]
-    public async Task RequestRecovery_WithInvalidEmail_ReturnsBadRequest()
+    public async Task Register_SixthAttemptFromSameIp_ReturnsTooManyRequests()
     {
-        var controller = CreateController();
+        var harness = CreateHarness();
 
-        var result = await controller.RequestRecovery(new RecoveryRequest { Email = "bad" });
+        for (var attempt = 0; attempt < RegisterLimiter.Limit; attempt++)
+        {
+            await harness.Controller.Register(RegisterBody(login: $"player{attempt}", email: $"p{attempt}@gametrack.app"));
+        }
 
-        Assert.IsType<BadRequestObjectResult>(result.Result);
+        var blocked = Assert.IsType<ObjectResult>(await harness.Controller.Register(RegisterBody()));
+        Assert.Equal(StatusCodes.Status429TooManyRequests, blocked.StatusCode);
+    }
+
+    // ------------------------------------------------------------------
+    // Refresh, выход, me
+    // ------------------------------------------------------------------
+
+    [Fact]
+    public async Task Refresh_WithCookie_ReturnsNoContentAndNewAccessCookieOnly()
+    {
+        var harness = CreateHarness();
+        Assert.IsType<OkObjectResult>(await harness.Controller.Login(LoginBody()));
+        var token = ReadRefreshCookie(harness.Http);
+
+        var http = new DefaultHttpContext();
+        http.Request.Headers.Cookie = $"refresh_token={token}";
+        harness.Controller.ControllerContext = new ControllerContext { HttpContext = http };
+
+        var result = await harness.Controller.Refresh();
+
+        Assert.IsType<NoContentResult>(result);
+        var setCookie = SetCookieHeader(http);
+        Assert.Contains("access_token=", setCookie, StringComparison.Ordinal);
+        Assert.DoesNotContain("refresh_token=", setCookie, StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task Constructor_WithNullService_ThrowsArgumentNullException()
+    public async Task Refresh_WithoutCookie_ReturnsUnauthorizedWithoutSetCookie()
     {
-        await Assert.ThrowsAsync<ArgumentNullException>(
-            () => Task.FromResult(new AuthController(null!)));
+        var harness = CreateHarness();
+
+        var result = await harness.Controller.Refresh();
+
+        Assert.IsType<UnauthorizedObjectResult>(result);
+        Assert.Equal(0, harness.Http.Response.Headers.SetCookie.Count);
+    }
+
+    [Fact]
+    public async Task Logout_RevokesRefreshAndClearsCookies()
+    {
+        var harness = CreateHarness();
+        Assert.IsType<OkObjectResult>(await harness.Controller.Login(LoginBody()));
+        var token = ReadRefreshCookie(harness.Http);
+
+        var http = new DefaultHttpContext();
+        http.Request.Headers.Cookie = $"refresh_token={token}";
+        harness.Controller.ControllerContext = new ControllerContext { HttpContext = http };
+
+        Assert.IsType<NoContentResult>(await harness.Controller.Logout());
+        var setCookie = SetCookieHeader(http);
+        Assert.Contains("access_token=;", setCookie, StringComparison.Ordinal);
+        Assert.Contains("max-age=0", setCookie, StringComparison.OrdinalIgnoreCase);
+
+        // Отозванный refresh больше не работает.
+        Assert.IsType<UnauthorizedObjectResult>(await harness.Controller.Refresh());
+    }
+
+    [Fact]
+    public async Task Logout_WithoutCookie_IsIdempotent()
+    {
+        var harness = CreateHarness();
+
+        Assert.IsType<NoContentResult>(await harness.Controller.Logout());
+        Assert.IsType<NoContentResult>(await harness.Controller.Logout());
+    }
+
+    [Fact]
+    public async Task Me_ReturnsCurrentAccountWithRole()
+    {
+        var harness = CreateHarness();
+
+        var result = await harness.Controller.Me();
+
+        var ok = Assert.IsType<OkObjectResult>(result);
+        var me = Assert.IsType<MeResponse>(ok.Value);
+        Assert.Equal("demo", me.Login);
+        Assert.Equal("user", me.Role);
+    }
+
+    [Fact]
+    public void Constructor_WithNullService_ThrowsArgumentNullException()
+    {
+        Assert.Throws<ArgumentNullException>(() => new AuthController(
+            null!,
+            CreateCookies(),
+            new FakeUserContextProvider(Guid.NewGuid()),
+            new RegisterLimiter(TimeProvider.System),
+            new LoginFailureLimiter(TimeProvider.System)));
+    }
+
+    private static string? ReadRefreshCookie(DefaultHttpContext context)
+    {
+        var header = context.Response.Headers.SetCookie
+            .FirstOrDefault(value => value?.StartsWith("refresh_token=", StringComparison.Ordinal) == true);
+
+        return header?.Split(';')[0]["refresh_token=".Length..];
     }
 }

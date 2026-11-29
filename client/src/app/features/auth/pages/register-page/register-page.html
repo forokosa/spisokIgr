@@ -16,7 +16,7 @@
 
   <section class="auth__panel">
     <div class="auth__form-wrap">
-      <a class="auth__back" routerLink="/auth/login">
+      <a class="auth__back" routerLink="/login">
         <i class="pi pi-arrow-left" aria-hidden="true"></i>Назад ко входу
       </a>
 
@@ -25,17 +25,33 @@
 
       <form [formGroup]="form" (ngSubmit)="submit()" novalidate>
         <div class="gt-field">
-          <label class="gt-field__label" for="register-name">Имя</label>
+          <label class="gt-field__label" for="register-fullname">ФИО</label>
           <input
-            id="register-name"
+            id="register-fullname"
             type="text"
             class="gt-input"
-            [class.gt-input--invalid]="nameError()"
-            formControlName="name"
+            [class.gt-input--invalid]="errorOf('fullName')"
+            formControlName="fullName"
             autocomplete="name"
             placeholder="Как вас зовут?"
           />
-          @if (nameError(); as error) {
+          @if (errorOf('fullName'); as error) {
+            <span class="gt-field__error">{{ error }}</span>
+          }
+        </div>
+
+        <div class="gt-field">
+          <label class="gt-field__label" for="register-login">Логин</label>
+          <input
+            id="register-login"
+            type="text"
+            class="gt-input"
+            [class.gt-input--invalid]="errorOf('login')"
+            formControlName="login"
+            autocomplete="username"
+            placeholder="Латиница, цифры, . _ -"
+          />
+          @if (errorOf('login'); as error) {
             <span class="gt-field__error">{{ error }}</span>
           }
         </div>
@@ -46,12 +62,12 @@
             id="register-email"
             type="email"
             class="gt-input"
-            [class.gt-input--invalid]="emailError()"
+            [class.gt-input--invalid]="errorOf('email')"
             formControlName="email"
             autocomplete="email"
             placeholder="you@example.com"
           />
-          @if (emailError(); as error) {
+          @if (errorOf('email'); as error) {
             <span class="gt-field__error">{{ error }}</span>
           }
         </div>
@@ -63,7 +79,7 @@
               id="register-password"
               [type]="showPassword() ? 'text' : 'password'"
               class="gt-input"
-              [class.gt-input--invalid]="passwordError()"
+              [class.gt-input--invalid]="errorOf('password')"
               formControlName="password"
               autocomplete="new-password"
               placeholder="Минимум 8 символов, буквы и цифры"
@@ -78,46 +94,36 @@
               <i class="{{ showPassword() ? 'pi pi-eye-slash' : 'pi pi-eye' }}" aria-hidden="true"></i>
             </button>
           </div>
-          @if (passwordError(); as error) {
+          @if (errorOf('password'); as error) {
             <span class="gt-field__error">{{ error }}</span>
           }
         </div>
 
         <div class="gt-field">
-          <label class="gt-field__label" for="register-confirm-password">Повторите пароль</label>
+          <label class="gt-field__label" for="register-repeat-password">Повторите пароль</label>
           <div class="password">
             <input
-              id="register-confirm-password"
-              [type]="showConfirmPassword() ? 'text' : 'password'"
+              id="register-repeat-password"
+              [type]="showRepeatPassword() ? 'text' : 'password'"
               class="gt-input"
-              [class.gt-input--invalid]="confirmPasswordError()"
-              formControlName="confirmPassword"
+              [class.gt-input--invalid]="errorOf('repeatPassword')"
+              formControlName="repeatPassword"
               autocomplete="new-password"
               placeholder="Повторите пароль"
             />
             <button
               type="button"
               class="password__toggle"
-              [attr.aria-label]="showConfirmPassword() ? 'Скрыть пароль' : 'Показать пароль'"
-              [attr.aria-pressed]="showConfirmPassword()"
-              (click)="toggleConfirmPassword()"
+              [attr.aria-label]="showRepeatPassword() ? 'Скрыть пароль' : 'Показать пароль'"
+              [attr.aria-pressed]="showRepeatPassword()"
+              (click)="toggleRepeatPassword()"
             >
-              <i
-                class="{{ showConfirmPassword() ? 'pi pi-eye-slash' : 'pi pi-eye' }}"
-                aria-hidden="true"
-              ></i>
+              <i class="{{ showRepeatPassword() ? 'pi pi-eye-slash' : 'pi pi-eye' }}" aria-hidden="true"></i>
             </button>
           </div>
-          @if (confirmPasswordError(); as error) {
+          @if (errorOf('repeatPassword'); as error) {
             <span class="gt-field__error">{{ error }}</span>
           }
-        </div>
-
-        <div class="auth__row">
-          <label class="checkbox">
-            <input type="checkbox" formControlName="remember" />
-            <span>Запомнить меня</span>
-          </label>
         </div>
 
         <button type="submit" class="gt-btn gt-btn--primary gt-btn--block" [disabled]="submitting()">
@@ -133,7 +139,7 @@
 
       <p class="auth__switch">
         Уже есть аккаунт?
-        <a class="auth__link" routerLink="/auth/login">Войти</a>
+        <a class="auth__link" routerLink="/login">Войти</a>
       </p>
     </div>
   </section>

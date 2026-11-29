@@ -20,6 +20,7 @@ Entity Framework Core здесь только читает и пишет сущ�
 ```mermaid
 erDiagram
     accounts ||--o| user_profiles : "один к одному"
+    accounts ||--o{ refresh_tokens : "сессии"
     accounts ||--o{ games : "владеет библиотекой"
     game_statuses ||--o{ games : "статус игры"
     games ||--o{ game_genres : "жанры"
@@ -32,7 +33,18 @@ erDiagram
         varchar login UK "UNIQUE, по нему вычисляется GUID"
         varchar email UK "UNIQUE, вход по email"
         varchar password_hash "pbkdf2-sha256$итерации$соль$хеш"
+        varchar role "'user' | 'admin', по умолчанию 'user'"
         timestamptz created_at "по умолчанию now()"
+    }
+
+    refresh_tokens {
+        bigint id PK "GENERATED ALWAYS AS IDENTITY"
+        bigint account_id FK "ON DELETE CASCADE"
+        char token_hash UK "SHA-256-хеш непрозрачного токена"
+        timestamptz created_at "по умолчанию now()"
+        timestamptz expires_at "срок действия"
+        timestamptz revoked_at "nullable"
+        char replaced_by_hash "nullable, для ротации"
     }
 
     user_profiles {
@@ -89,7 +101,8 @@ erDiagram
 
 | Таблица | Назначение | Ключи и ограничения |
 |---|---|---|
-| `accounts` | учётная запись: логин, email, хеш пароля | PK `id`, `UNIQUE(login)`, `UNIQUE(email)` |
+| `accounts` | учётная запись: логин, email, хеш пароля, роль | PK `id`, `UNIQUE(login)`, `UNIQUE(email)`, `CHECK(role IN ('user','admin'))` |
+| `refresh_tokens` | refresh-сессии: только SHA-256-хеш токена | PK `id`, `UNIQUE(token_hash)`, FK `account_id → accounts.id` `ON DELETE CASCADE` |
 | `user_profiles` | профиль пользователя (одна строка на аккаунт) | PK `id`, `UNIQUE(account_id)`, FK `account_id → accounts.id` `ON DELETE CASCADE` |
 | `game_statuses` | справочник статусов | PK `id` (`smallint`), `UNIQUE(code)` |
 | `games` | игры библиотеки пользователя | PK `id`, FK `account_id → accounts.id` `ON DELETE CASCADE`, FK `status_id → game_statuses.id`, `CHECK(rating BETWEEN 0 AND 10)`, `CHECK(hours_played >= 0)` |
@@ -109,6 +122,8 @@ erDiagram
 | `ix_game_genres_genre_id` | `game_genres` | обратный поиск игр по жанру |
 | `ix_game_platforms_platform` | `game_platforms` | обратный поиск игр по платформе |
 | `ix_accounts_login_length` | `accounts` | поиск аккаунта по публичному GUID (длина логина) |
+| `ix_refresh_tokens_account_active` | `refresh_tokens` | активные сессии аккаунта (partial index) |
+| `ix_refresh_tokens_expires_at` | `refresh_tokens` | очистка истёкших токенов |
 
 ## Статусы игры
 

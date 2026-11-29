@@ -6,7 +6,7 @@ using GameTrack.Domain.Common;
 namespace GameTrack.Infrastructure.Persistence;
 
 /// <summary>
-/// Мост между публичным идентификатором аккаунта (Guid — заголовок X-User-Id
+/// Мост между публичным идентификатором аккаунта (Guid — claim sub в JWT
 /// и контракты API) и техническим ключом БД (accounts.id bigint identity).
 ///
 /// Ключи БД не меняются. Для логина вычисляется детерминированный UUID:

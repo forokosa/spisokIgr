@@ -6,6 +6,8 @@ export class ApiError extends Error {
     readonly status: number,
     message: string,
     readonly code?: string,
+    /** Ошибки по полям формы: {fullName: ['…'], login: ['…']} (ответ 400). */
+    readonly errors?: Record<string, string[]>,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -43,7 +45,7 @@ export function toApiError(error: unknown): ApiError {
         ? 'Сервер недоступен. Проверьте, что backend запущен на http://localhost:5080.'
         : `Ошибка запроса (${error.status}).`);
 
-    return new ApiError(error.status, message);
+    return new ApiError(error.status, message, undefined, body?.errors);
   }
 
   if (error instanceof Error) {

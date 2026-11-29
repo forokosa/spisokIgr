@@ -6,7 +6,7 @@
     </a>
 
     <nav class="nav" aria-label="Основная навигация">
-      @for (item of navItems; track item.path) {
+      @for (item of navItems(); track item.path) {
         <a
           class="nav__item"
           [routerLink]="item.path"
@@ -77,7 +77,10 @@
               [alt]="'Аватар ' + (profile()?.name ?? '')"
             />
           </span>
-          <span class="avatar-btn__name">{{ profile()?.name ?? 'Гость' }}</span>
+          <span class="avatar-btn__name">
+            {{ profile()?.name ?? currentUser()?.fullName ?? 'Гость' }}
+            <small class="avatar-btn__role">{{ roleLabel() }}</small>
+          </span>
           <i class="pi pi-chevron-down" aria-hidden="true"></i>
         </button>
 

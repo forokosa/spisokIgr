@@ -23,3 +23,26 @@ public sealed class UnauthorizedException : Exception
     {
     }
 }
+
+/// <summary>Пользователь аутентифицирован, но у него нет прав (HTTP 403).</summary>
+public sealed class ForbiddenException : Exception
+{
+    public ForbiddenException(string message) : base(message)
+    {
+    }
+}
+
+/// <summary>
+/// Ошибки полей формы (HTTP 400). Как в эталоне: все нарушения возвращаются
+/// сразу, ключ — имя поля в camelCase, значение — тексты ошибок.
+/// </summary>
+public sealed class ValidationException : Exception
+{
+    public ValidationException(string message, IReadOnlyDictionary<string, string[]> errors)
+        : base(message)
+    {
+        Errors = errors ?? throw new ArgumentNullException(nameof(errors));
+    }
+
+    public IReadOnlyDictionary<string, string[]> Errors { get; }
+}

@@ -21,17 +21,17 @@
 
       <form [formGroup]="form" (ngSubmit)="submit()" novalidate>
         <div class="gt-field">
-          <label class="gt-field__label" for="login-email">Email</label>
+          <label class="gt-field__label" for="login-login">Логин</label>
           <input
-            id="login-email"
-            type="email"
+            id="login-login"
+            type="text"
             class="gt-input"
-            [class.gt-input--invalid]="emailError()"
-            formControlName="email"
-            autocomplete="email"
-            placeholder="you@example.com"
+            [class.gt-input--invalid]="loginError()"
+            formControlName="login"
+            autocomplete="username"
+            placeholder="Ваш логин"
           />
-          @if (emailError(); as error) {
+          @if (loginError(); as error) {
             <span class="gt-field__error">{{ error }}</span>
           }
         </div>
@@ -63,14 +63,6 @@
           }
         </div>
 
-        <div class="auth__row">
-          <label class="checkbox">
-            <input type="checkbox" formControlName="remember" />
-            <span>Запомнить меня</span>
-          </label>
-          <a class="auth__link" routerLink="/auth/recovery">Забыли пароль?</a>
-        </div>
-
         <button type="submit" class="gt-btn gt-btn--primary gt-btn--block" [disabled]="submitting()">
           @if (submitting()) {
             <span class="gt-spinner" aria-hidden="true"></span>
@@ -84,11 +76,12 @@
 
       <p class="auth__switch">
         Нет аккаунта?
-        <a class="auth__link" routerLink="/auth/register">Зарегистрироваться</a>
+        <a class="auth__link" routerLink="/register">Зарегистрироваться</a>
       </p>
 
       <p class="auth__hint">
-        Демо-доступ: <strong>demo@gametrack.app</strong> / <strong>demo1234</strong>.
+        Демо-доступ: <strong>demo</strong> / <strong>demo1234</strong>
+        (администратор: <strong>admin</strong> / <strong>admin1234</strong>).
         Можно также создать собственный аккаунт.
       </p>
     </div>

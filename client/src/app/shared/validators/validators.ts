@@ -80,3 +80,24 @@ export function passwordStrengthValidator(): ValidatorFn {
     return null;
   };
 }
+
+/** Логин: только латинские буквы, цифры и символы . _ - (как на сервере). */
+export function loginCharsetValidator(): ValidatorFn {
+  return (control: AbstractControl): ValidationErrors | null => {
+    const value = control.value;
+    if (value === null || value === undefined || value === '') {
+      return null;
+    }
+    return /^[A-Za-z0-9._-]+$/.test(String(value).trim()) ? null : { loginCharset: true };
+  };
+}
+
+/** Обязательное поле, пробелы не считаются значением. */
+export function requiredTrimValidator(): ValidatorFn {
+  return (control: AbstractControl): ValidationErrors | null => {
+    const value = control.value;
+    return value === null || value === undefined || String(value).trim() === ''
+      ? { required: true }
+      : null;
+  };
+}

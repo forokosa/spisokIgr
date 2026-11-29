@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.Text.Json.Serialization;
 using GameTrack.Domain.Entities;
 using GameTrack.Domain.Enums;
 using GameTrack.Domain.Models;
@@ -115,70 +116,71 @@ public sealed class UpdateProfileRequest
     public string? AvatarUrl { get; init; }
 }
 
-/// <summary>Тело запроса на вход.</summary>
+/// <summary>Тело запроса на вход (по логину, как в эталоне).</summary>
 public sealed class LoginRequest
 {
-    [Required(ErrorMessage = "Email обязателен.")]
-    [EmailAddress(ErrorMessage = "Введите корректный email.")]
-    public string? Email { get; init; }
+    public string? Login { get; init; }
 
-    [Required(ErrorMessage = "Пароль обязателен.")]
-    [StringLength(128, MinimumLength = 4, ErrorMessage = "Пароль должен содержать от 4 до 128 символов.")]
     public string? Password { get; init; }
-
-    public bool Remember { get; init; }
 }
 
-/// <summary>Тело запроса на регистрацию нового аккаунта.</summary>
+/// <summary>
+/// Тело запроса на регистрацию. Поля проверяет AuthService (все ошибки сразу).
+/// Поля роли нет: даже если клиент пришлёт role=admin, оно не попадёт в модель.
+/// </summary>
 public sealed class RegisterRequest
 {
-    [Required(ErrorMessage = "Имя обязательно.")]
-    [StringLength(100, MinimumLength = 2, ErrorMessage = "Имя должно содержать от 2 до 100 символов.")]
-    public string? Name { get; init; }
+    public string? FullName { get; init; }
 
-    [Required(ErrorMessage = "Email обязателен.")]
-    [EmailAddress(ErrorMessage = "Введите корректный email.")]
-    [StringLength(254, ErrorMessage = "Email не должен превышать 254 символа.")]
+    public string? Login { get; init; }
+
     public string? Email { get; init; }
 
-    [Required(ErrorMessage = "Пароль обязателен.")]
-    [StringLength(128, MinimumLength = 8, ErrorMessage = "Пароль должен содержать от 8 до 128 символов.")]
     public string? Password { get; init; }
 
-    public bool Remember { get; init; }
+    public string? RepeatPassword { get; init; }
 }
 
-/// <summary>Сессия пользователя в ответе API.</summary>
-public sealed record AuthSessionResponse(
-    Guid UserId,
+/// <summary>Текущий пользователь (ответ register/login/me). Токены передаются только в cookie.</summary>
+public sealed record MeResponse(
+    Guid Id,
+    string Login,
+    string FullName,
     string Email,
+    string Role)
+{
+    public static MeResponse FromDomain(UserAccount account) => new(
+        account.Id,
+        account.Login,
+        account.Name,
+        account.Email,
+        account.Role.ToApiValue());
+}
+
+/// <summary>Аккаунт для административного списка.</summary>
+public sealed record AccountResponse(
+    Guid Id,
+    string Login,
     string Name,
-    DateTimeOffset IssuedAt,
-    bool Remember)
+    string Email,
+    string Role,
+    DateTimeOffset CreatedAt)
 {
-    public static AuthSessionResponse FromDomain(AuthSession session) => new(
-        session.UserId,
-        session.Email,
-        session.Name,
-        session.IssuedAt,
-        session.Remember);
+    public static AccountResponse FromDomain(UserAccount account) => new(
+        account.Id,
+        account.Login,
+        account.Name,
+        account.Email,
+        account.Role.ToApiValue(),
+        account.CreatedAt);
 }
 
-/// <summary>Тело запроса на восстановление пароля.</summary>
-public sealed class RecoveryRequest
+/// <summary>Смена роли аккаунта администратором.</summary>
+public sealed class ChangeRoleRequest
 {
-    [Required(ErrorMessage = "Email обязателен.")]
-    [EmailAddress(ErrorMessage = "Введите корректный email.")]
-    public string? Email { get; init; }
-}
-
-/// <summary>Результат запроса восстановления пароля.</summary>
-public sealed record RecoveryResponse(string Email, bool Delivered, string Code)
-{
-    public static RecoveryResponse FromDomain(RecoveryResult result) => new(
-        result.Email,
-        result.Delivered,
-        result.Code);
+    [Required(ErrorMessage = "Роль обязательна.")]
+    [RegularExpression("^(user|admin)$", ErrorMessage = "Роль должна быть 'user' или 'admin'.")]
+    public string? Role { get; init; }
 }
 
 /// <summary>Количество игр по статусу.</summary>
@@ -233,4 +235,9 @@ public sealed record StatisticsResponse(
 }
 
 /// <summary>Единый формат ошибки API.</summary>
-public sealed record ApiErrorResponse(string Message, string? TraceId = null);
+public sealed record ApiErrorResponse(
+    string Message,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyDictionary<string, string[]>? Errors = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? TraceId = null);

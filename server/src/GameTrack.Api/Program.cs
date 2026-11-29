@@ -1,3 +1,4 @@
+using GameTrack.Api.Auth;
 using GameTrack.Api.Identity;
 using GameTrack.Api.Middleware;
 using GameTrack.Domain.Models;
@@ -51,13 +52,18 @@ builder.Services.AddCors(options =>
         {
             policy.WithOrigins(allowedOrigins)
                 .AllowAnyHeader()
-                .AllowAnyMethod();
+                .AllowAnyMethod()
+                .AllowCredentials();
         }
         else
         {
-            policy.AllowAnyOrigin()
+            // Cookie-аутентификация требует credentials, поэтому нельзя
+            // сочетать AllowAnyOrigin с AllowCredentials. В разработке
+            // без явного списка разрешаем любой origin по адресу.
+            policy.SetIsOriginAllowed(_ => true)
                 .AllowAnyHeader()
-                .AllowAnyMethod();
+                .AllowAnyMethod()
+                .AllowCredentials();
         }
     });
 });
@@ -66,7 +72,11 @@ builder.Services.AddCors(options =>
 // Domain про EF и Npgsql не знает — зависимость внедряется здесь.
 builder.Services.AddPersistence(builder.Configuration);
 
-// Текущий пользователь: Guid из X-User-Id -> логин аккаунта (middleware).
+// Cookie-аутентификация: access-JWT и refresh-токен в HttpOnly-cookie,
+// роли user/admin, лимиты регистрации и неудачных входов.
+builder.Services.AddGameTrackAuth(builder.Configuration, builder.Environment);
+
+// Текущий пользователь из проверенных claims (без X-User-Id).
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<IUserContextProvider, HttpCurrentUser>();
 
@@ -81,7 +91,8 @@ var app = builder.Build();
 app.UseExceptionHandling();
 app.UseRequestLogging();
 app.UseCors("Frontend");
-app.UseCurrentUser();
+app.UseAuthentication();
+app.UseAuthorization();
 app.UseSwagger();
 app.UseSwaggerUI(options =>
 {
