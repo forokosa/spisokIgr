@@ -1,0 +1,58 @@
+# Этап 1 CI: пуш любой ветки — юнит-тесты (без базы данных).
+#
+# Переиспользуется этапом 2 (pr-checks.yml вызывает через workflow_call),
+# чтобы прогоны на пушах и в PR были идентичными.
+name: unit
+
+on:
+  push:
+  workflow_call:
+
+# Новый пуш в ту же ветку отменяет предыдущий незавершённый прогон.
+concurrency:
+  group: unit-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Юнит-тесты клиента: Karma + Jasmine в headless-Chrome. Запускаются без
+  # watch-режима (test:ci в client/package.json) — «npm test» в CI завис бы.
+  client-unit:
+    name: client-unit
+    runs-on: ubuntu-latest
+    # Lockfile и package.json лежат в client/, а не в корне репозитория.
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+
+      # Chrome предустановлен на ubuntu-runner; говорим карме, где он.
+      - name: Юнит-тесты клиента (Karma, ChromeHeadless)
+        env:
+          CHROME_BIN: /usr/bin/google-chrome
+        run: |
+          npm ci
+          npm run test:ci
+
+  # Юнит-тесты API: Domain / Infrastructure / Presentation работают на
+  # in-memory фейках (tests/GameTrack.Tests/Fakes), PostgreSQL не нужен.
+  # Фильтр исключает интеграционные тесты (Integration): им нужна живая БД,
+  # поэтому они гоняются отдельной джобой api-postgres в pr-checks.yml.
+  api-unit:
+    name: api-unit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Тесты API (xUnit, in-memory)
+        run: dotnet test server/GameTrack.slnx --nologo --filter "FullyQualifiedName!~Integration"

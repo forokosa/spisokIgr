@@ -1,5 +1,7 @@
 # GameTrack — лабораторные работы №4–5
 
+[![CI](https://github.com/forokosa/spisokIgr/actions/workflows/unit.yml/badge.svg?branch=lab-6)](https://github.com/forokosa/spisokIgr/actions/workflows/unit.yml?branch=lab-6)
+
 Приложение для учёта игровой библиотеки: Angular-клиент + ASP.NET Core Web API,
 построенное по **Domain-Driven Design**. Начиная с этой работы данные хранятся в
 **PostgreSQL**: половина репозиториев работает через чистый SQL (Npgsql), половина —
@@ -223,6 +225,24 @@ cd client && npm test
 - **Integration** — SQL-репозитории аккаунтов и профиля и EF-репозиторий игр на реальном
   PostgreSQL: фильтрация и пагинация в БД, связи жанров и платформ, изоляция по пользователю;
 - **Client** — асинхронные HTTP-вызовы, query-параметры, обработка ошибок.
+
+## CI
+
+Тесты гоняются в GitHub Actions (`.github/workflows/`), без деплоя.
+
+- **[unit.yml](.github/workflows/unit.yml)** — на каждый пуш любой ветки:
+  - `client-unit` — 26 юнит-тестов клиента (Karma + Jasmine, headless-Chrome,
+    `npm run test:ci`, без watch-режима);
+  - `api-unit` — 175 юнит-тестов API (xUnit, in-memory-фейки; интеграционные
+    исключены фильтром — им нужна живая PostgreSQL).
+- **[pr-checks.yml](.github/workflows/pr-checks.yml)** — гейт на любой Pull Request:
+  юнит-прогон (переиспользует `unit.yml` через `workflow_call`), прод-сборка клиента
+  (бюджеты бандла) и `api-postgres` — все 212 тестов API на реальной PostgreSQL
+  из service-контейнера `postgres:16`: интеграционные тесты сами создают временную
+  базу из скриптов `db/*.sql` и удаляют её, строка подключения передаётся через
+  переменную окружения `TEST_DB_CONNECTION`.
+
+Бейдж статуса CI — в шапке README.
 
 ## REST API
 

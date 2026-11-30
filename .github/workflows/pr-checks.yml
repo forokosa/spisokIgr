@@ -1,0 +1,74 @@
+# Этап 2 CI: Pull Request — полный гейт слияния.
+#
+# Юнит-прогон + прод-сборка клиента + все тесты API на реальной PostgreSQL.
+# Имена джоб (client-unit / api-unit / client-build / api-postgres) — это
+# статусы для branch protection: пока не пройдены, PR слить нельзя
+# (Settings → Branches → Require status checks).
+name: pr-checks
+
+on:
+  pull_request:
+
+concurrency:
+  group: pr-checks-${{ github.event.pull_request.head.sha }}
+  cancel-in-progress: true
+
+jobs:
+  # Юнит-прогон — тот же, что и на этапе 1 (переиспользование воркфлоу).
+  unit:
+    uses: ./.github/workflows/unit.yml
+
+  # Прод-сборка клиента: strict-шаблоны и бюджеты бандла (500 kB) как
+  # дополнительный статический гейт перед слиянием.
+  client-build:
+    name: client-build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+
+      - name: Прод-сборка клиента
+        run: |
+          npm ci
+          npm run build
+
+  # Все тесты API на реальной PostgreSQL: интеграционные тесты сами создают
+  # временную базу gametrack_tests_<метка>, применяют скрипты db/001–003
+  # и удаляют её после прогона, поэтому отдельный шаг со схемой не нужен.
+  # Строка подключения передаётся только через переменную окружения.
+  api-postgres:
+    name: api-postgres
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Тесты API (xUnit, реальная PostgreSQL)
+        env:
+          TEST_DB_CONNECTION: Host=localhost;Port=5432;Database=postgres;Username=postgres;Password=postgres
+        run: dotnet test server/GameTrack.slnx --nologo

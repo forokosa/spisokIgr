@@ -221,7 +221,9 @@ public sealed class NpgsqlAccountRepositoryTests
         var repository = CreateRepository();
 
         // Инъекция попала бы в WHERE как значение: строка не находится.
-        var account = await repository.FindAsync("demo@gametrack.app' OR '1'='1");
+        // Пробелов в payload нет — иначе строка не проходит Guard.Email
+        // и до параметризованного SQL дело не доходит.
+        var account = await repository.FindAsync("demo@gametrack.app'OR'1'='1");
 
         Assert.Null(account);
     }
